@@ -1400,6 +1400,47 @@ def make_local_nws(loc):
     return fn
 
 
+def _km(lat1, lon1, lat2, lon2):
+    import math
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    a = math.sin((p2 - p1) / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(math.radians(lon2 - lon1) / 2) ** 2
+    return 6371 * 2 * math.asin(math.sqrt(a))
+
+
+def make_local_quakes(loc):
+    """Earthquakes near YOUR location (USGS, last 24 hours, within about a neighboring county's reach). Shown on the Near you
+    card only. Placeholder thresholds, to be reviewed after the freeze: a quake counts as Watch-level for your card when it
+    is magnitude 3.5+ within 100 km, or 4.5+ within the search radius, and under 3 hours old."""
+    lat, lon, name = loc["lat"], loc["lon"], loc["name"]
+    radius = float(loc.get("quake_km", 150))
+
+    def fn(ctx):
+        since = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(time.time() - 24 * 3600))
+        url = ("https://earthquake.usgs.gov/fdsnws/event/1/query?format=geojson&orderby=time&minmagnitude=2.0"
+               f"&latitude={lat}&longitude={lon}&maxradiuskm={radius:g}&starttime={since}")
+        feats = fetch_json(url, timeout=30).get("features", [])
+        sigs = []
+        for f in feats[:10]:
+            p = f["properties"]
+            g = (f.get("geometry") or {}).get("coordinates") or [lon, lat]
+            mag, when = p.get("mag") or 0, (p.get("time") or 0) / 1000
+            dist = _km(lat, lon, g[1], g[0])
+            age_min = max(0, round((time.time() - when) / 60))
+            ago = f"{age_min} min ago" if age_min < 120 else f"{age_min // 60} hours ago"
+            felt = p.get("felt")
+            fe = f"; {felt:,} people reported feeling it" if felt else ""
+            sev = 1 if (age_min <= 180 and ((mag >= 3.5 and dist <= 100) or mag >= 4.5)) else 0
+            sigs.append(Signal("local", sev, f"Earthquake near {name}: magnitude {mag:.1f}, {p.get('place')} ({dist:.0f} km away), {ago}{fe}",
+                               p.get("url") or "https://earthquake.usgs.gov/earthquakes/map/",
+                               "USGS. Magnitude, distance and felt reports are the official figures.", key=f"local:quake:{f['id']}",
+                               time=when, tags=["regional-only"]))
+        if not sigs:
+            sigs.append(Signal("local", 0, f"No earthquakes of magnitude 2.0 or more within {radius:g} km of {name} in the last 24 hours",
+                               "https://earthquake.usgs.gov/earthquakes/map/", key="local:quake:none"))
+        return CollectResult(sigs, {"quakes_24h": len(feats), "radius_km": radius})
+    return fn
+
+
 def make_local_power(loc):
     """Your electric co-op's own outage map data (the same file its public map loads)."""
     url, home, util, county = loc["outage_data"], loc["outage_map"], loc["utility"], loc["county"]
@@ -1954,6 +1995,8 @@ def build_collectors(cfg, data_dir=None):
         cs.append(Collector(f"Weather Service alerts for {loc['name']}", "gov",
                             f"https://forecast.weather.gov/MapClick.php?lat={loc['lat']}&lon={loc['lon']}",
                             iv.get("local_nws", 120), make_local_nws(loc)))
+        cs.append(Collector(f"Earthquakes near {loc['name']} (USGS)", "gov", "https://earthquake.usgs.gov/earthquakes/map/",
+                            iv.get("local_quake", 120), make_local_quakes(loc)))
         if loc.get("outage_data"):
             cs.append(Collector(f"{loc['utility']} outages", "private", loc["outage_map"],
                                 iv.get("local_power", 300), make_local_power(loc)))
