@@ -405,7 +405,9 @@ def assess(cats, mem, params, now, slow_fn=None):
                                                 if x.severity >= 1 and x.kind not in ("system", "social")}) >= 2
                  for k in LIFELINE + ("cyber", "nuclear")     # not 'security': daily local incidents are not national alarms
                  if k not in explained)                       # an explained disruption does not raise the alarm
-    any_active = any(cats[k]["level"] >= 1 for k in cats)
+    # People posting (social media) with nothing else behind it is a hint, shown on the page, but never a Watch by itself.
+    soft_n = sum(1 for k in cats if cats[k]["level"] == 1 and (cats[k].get("social_only") or cats[k].get("soft")))
+    any_active = any(cats[k]["level"] >= 1 and not cats[k].get("social_only") and not cats[k].get("soft") for k in cats) or soft_n >= 2
     # An official cyber directive backs ONE confirmed disruption only if that disruption is in the sector the directive
     # names, or is a general internet / cloud failure. An unrelated outage elsewhere does not make the pair "likely".
     cyber_titles = " | ".join(x.title for x in prim_sigs if "official-cyber" in (x.tags or []))
@@ -452,7 +454,7 @@ def assess(cats, mem, params, now, slow_fn=None):
     elif critical and n_sig >= 2:
         level = 3                                       # a critical failure of something essential, spreading, whatever the cause
     elif n_sig >= 2 or critical or long_lasting or hazard_sev >= 2 or official3 or corrob or canary or slow_on \
-            or (threat_here and n_sig >= 1):
+            or (threat_here and n_sig >= 1) or soft_n >= 3:
         level = 2
     elif any_active:
         level = 1

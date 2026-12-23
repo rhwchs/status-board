@@ -3,6 +3,7 @@ import copy
 import json
 import os
 import re
+import aftermath
 import platform
 import random
 import subprocess
@@ -93,6 +94,10 @@ class RunState:
 class Ctx:
     def __init__(self, store, cfg):
         self.store, self.cfg = store, cfg
+
+
+DNS_ERROR_RX = re.compile(r"nodename nor servname|name or service not known|temporary failure in name resolution|"
+                          r"getaddrinfo failed|gaierror|no address associated with hostname", re.I)
 
 
 class Monitor:
@@ -256,6 +261,13 @@ class Monitor:
                     continue      # stale data is dropped rather than shown as current
                 for s in st.signals:
                     (world if s.category == "world" else all_sigs).append(s)   # overseas context never joins the alert scale
+            # Many sources failing with DNS errors means our own name lookups broke (a network blip), not that the world
+            # went dark: treat it as no data, like a failed connectivity check.
+            dns_n = sum(1 for c in self.collectors if c.kind != "system" and self.state[c.name].ok is False
+                        and c.name not in limited and DNS_ERROR_RX.search(self.state[c.name].error or ""))
+            if canary_ok and dns_n >= 6 and dns_n >= 0.6 * len(down):
+                canary_ok = False
+            all_sigs = aftermath.screen(all_sigs, self.memory.setdefault('aftermath', {}), now, getattr(self, 'aftermath_log', None))
             # many previously-working sources failing while our own connection works
             if canary_ok and (ok_n + fail_n) >= 6 and fail_n / (ok_n + fail_n) >= 0.5:
                 all_sigs.append(Signal(
@@ -315,6 +327,12 @@ class Monitor:
             if c["level"] == 0 and any(s.severity >= 1 for s in c["signals"] if s.kind == "social"):
                 c["level"] = 1
                 c["social_only"] = True
+            if c["level"] == 1 and c["hard_kinds"] == {"news"} and k in ("cyber", "security") \
+                    and all((x.meta or {}).get("n_eff", 0) < 6 for x in c["signals"] if x.kind == "news" and x.severity >= 1):
+                c["soft"] = True      # news alone about an attack: shown, but not a Watch by itself
+            if c["level"] == 1 and k == "aviation" and c["hard_kinds"] == {"gov"} \
+                    and all(x.source == "FAA air traffic status" and x.severity <= 1 for x in c["signals"] if x.severity >= 1 and x.kind != "social"):
+                c["soft"] = True      # FAA ground stops alone (single airports, weather, equipment): shown, not a Watch by itself
             if c["level"] < 2 and len(c["hard_kinds"]) >= 3:
                 c["level"] = 2   # government, private and news sources all pointing at the same domain
                 c["corroborated"] = True

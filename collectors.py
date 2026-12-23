@@ -704,11 +704,11 @@ def cloud_providers(ctx):
 _GOOGLE_BACKOFF = {"until": 0, "n": 0}      # n = how many throttles in a row (the wait doubles each time)
 _GOOGLE_GATE = {"lock": threading.Lock(), "last": 0.0}
 _NEWS_CACHE = {}                            # query -> (time, CollectResult) of the last good Google result
-NEWS_CACHE_MAX_AGE = 1200                   # seconds a last-good result may stand in while Google is limiting us
+NEWS_CACHE_MAX_AGE = 2700                   # seconds a last-good result may stand in while Google is limiting us
 
 
 def _google_gap():
-    return float(os.environ.get("NEWS_GAP", "1.5"))
+    return float(os.environ.get("NEWS_GAP", "3.0"))
 
 
 def _google_wait():
