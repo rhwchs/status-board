@@ -396,6 +396,9 @@ def assess(cats, mem, params, now, slow_fn=None):
     if hazard_sev >= 2:
         sig["natural"] = ("official", hazard_sev)
     n_sig = len(sig)
+    # proposal 4: three or more essential services officially confirmed down at once, or three or more confirmed disruptions
+    # still going after 6+ hours, is a Likely event by how much of daily life it touches, whether or not anyone attacked.
+    broad_impact = sum(1 for d, (k, sv) in sig.items() if k == "official" and sv >= 2 and d in ESSENTIAL) >= 3
     # still going after hours: it is not a blip. An essential service confirmed down for 6+ hours will change plans for days.
     long_lasting = any(k == "official" and d in ESSENTIAL and onset.get(d) and now - onset[d] >= 6 * 3600
                        for d, (k, sv) in sig.items())
@@ -406,7 +409,7 @@ def assess(cats, mem, params, now, slow_fn=None):
                  for k in LIFELINE + ("cyber", "nuclear")     # not 'security': daily local incidents are not national alarms
                  if k not in explained)                       # an explained disruption does not raise the alarm
     # People posting (social media) with nothing else behind it is a hint, shown on the page, but never a Watch by itself.
-    soft_n = sum(1 for k in cats if cats[k]["level"] == 1 and (cats[k].get("social_only") or cats[k].get("soft")))
+    soft_n = sum(cats[k].get("soft_n", 1) for k in cats if cats[k]["level"] == 1 and (cats[k].get("social_only") or cats[k].get("soft")))
     any_active = any(cats[k]["level"] >= 1 and not cats[k].get("social_only") and not cats[k].get("soft") for k in cats) or soft_n >= 2
     # An official cyber directive backs ONE confirmed disruption only if that disruption is in the sector the directive
     # names, or is a general internet / cloud failure. An unrelated outage elsewhere does not make the pair "likely".
@@ -429,6 +432,8 @@ def assess(cats, mem, params, now, slow_fn=None):
         rules.append("attack-shaped pattern with confirmed disruptions")
     if critical and n_sig >= 2:
         rules.append("critical essential failure that is spreading")
+    if broad_impact:
+        rules.append("three or more essential services confirmed down at once (broad impact on daily life)")
     if n_sig >= 2:
         rules.append(f"{n_sig} confirmed disruptions ({', '.join(sorted(sig))})")
     if critical:
@@ -453,6 +458,8 @@ def assess(cats, mem, params, now, slow_fn=None):
         level = 3                                       # an attack-shaped pattern of confirmed disruptions
     elif critical and n_sig >= 2:
         level = 3                                       # a critical failure of something essential, spreading, whatever the cause
+    elif broad_impact:
+        level = 3                                       # proposal 4: daily life is broadly disrupted, whatever the cause
     elif n_sig >= 2 or critical or long_lasting or hazard_sev >= 2 or official3 or corrob or canary or slow_on \
             or (threat_here and n_sig >= 1) or soft_n >= 3:
         level = 2

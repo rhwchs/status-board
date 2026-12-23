@@ -133,6 +133,9 @@ def _scale(label, cats):
                                               or "official-hazard" in (s.tags or []) and s.severity >= 3)
                          for c in cats.values() for s in c["signals"]):
         step = 5          # a government source itself reports a nuclear / civil-danger threat, or an imminent major hazard
+    if step == 4 and any(s.kind == "news" and s.severity >= 2 and (s.meta or {}).get("t1", 0) >= 3
+                         for c in cats.values() for s in c["signals"]):
+        step = 5          # proposal 5: at least three top-tier outlets confirm it (not only a government source)
     reg = _regional_line(step, cats)
     return {"step": step, "name": STEPS[step - 1][0], "line": reg or STEPS[step - 1][1], "regional": bool(reg),
             "names": [n for n, _ in STEPS]}

@@ -31,9 +31,17 @@ LEVELS = {0: "NORMAL", 1: "WATCH", 2: "ELEVATED", 3: "SUSPECTED ATTACK"}
 # for at most Concern. A warning that covers WIDE_STATES or more states, or whose own wording is explicitly
 # national/strategic, is treated as national.
 WIDE_STATES = 10
+HOLD_MIN_REPORTS = 2.5       # independent reports (trust-weighted) that count as 'still being reported'
+HOLD_H = 48                 # proposal 2: hours a news-driven Concern is held while the story is still being reported
 FEDERAL_SHARE = 2 / 3        # when this share of the dark sources are federal feeds, the lost-sight alarm reads as a shutdown
 NATIONAL_RX = re.compile(r"missile|ballistic|nuclear (?:attack|strike|detonation|explosion|threat)|national emergency|"
                          r"presidential (?:alert|message)|nationwide|entire (?:country|nation)|all states", re.I)
+
+
+def _states_named(sig):
+    """How many different states the headlines behind a news signal name (a wave across places, not one local story)."""
+    import geo
+    return len({st for l in (sig.links or []) for st in geo.states_in(l.get("title", "").split(" \u2014 ")[0])} | set(sig.states or []))
 
 
 def _regionalize(sigs, key):
@@ -328,8 +336,11 @@ class Monitor:
                 c["level"] = 1
                 c["social_only"] = True
             if c["level"] == 1 and c["hard_kinds"] == {"news"} and k in ("cyber", "security") \
-                    and all((x.meta or {}).get("n_eff", 0) < 6 for x in c["signals"] if x.kind == "news" and x.severity >= 1):
+                    and all((x.meta or {}).get("n_eff", 0) < 6 and _states_named(x) < 3        # proposal 3: three or more states = a wave
+                            for x in c["signals"] if x.kind == "news" and x.severity >= 1):
                 c["soft"] = True      # news alone about an attack: shown, but not a Watch by itself
+                # proposal 3: separate sectors reported at once (state systems AND a hospital system) each count as one
+                c["soft_n"] = max(1, len({x.key for x in c["signals"] if x.kind == "news" and x.severity >= 1}))
             if c["level"] == 1 and k == "aviation" and c["hard_kinds"] == {"gov"} \
                     and all(x.source == "FAA air traffic status" and x.severity <= 1 for x in c["signals"] if x.severity >= 1 and x.kind != "social"):
                 c["soft"] = True      # FAA ground stops alone (single airports, weather, equipment): shown, not a Watch by itself
@@ -353,6 +364,21 @@ class Monitor:
 
         res = assess(nat, mem, self.cfg.get("assessment", {}), now, slow_fn=slow_fn)
         level, reasons = res["level"], list(res["reasons"])
+        # Proposal 2: a story that reached Concern through news stays at Concern while coverage of it continues, instead of
+        # dropping out the moment the one-hour search window thins (a weekend lull). It lapses HOLD_H hours after the last
+        # time the evidence itself reached Concern, and only holds while some non-social news is still reporting it.
+        floor = mem.setdefault("floor", {})
+        news_hot = [k for k, c in nat.items() if c["level"] >= 2 and "news" in c["kinds"] and not c.get("soft")
+                    and not c.get("social_only")]
+        if level >= 2 and news_hot and not lost_suddenly:
+            floor.update({"until": now + HOLD_H * 3600, "cats": news_hot})
+        elif level < 2 and floor.get("until", 0) > now and not blind:
+            still = [k for k in floor.get("cats", []) if k in nat and any(
+                x.kind == "news" and (x.meta or {}).get("n_eff", 0) >= HOLD_MIN_REPORTS for x in nat[k]["signals"])]
+            if still:
+                level = 2
+                res.setdefault("rules", []).append("a major story is still being reported (held after the first hour)")
+                reasons.insert(0, "A story that reached Concern is still being reported, so the level stays up while coverage continues.")
         if down:
             names = ", ".join(n.replace("News: ", "news: ") for n in down[:3]) + ("…" if len(down) > 3 else "")
             reasons.append(f"Heads up: {len(down)} source(s) are not working right now ({names}). "

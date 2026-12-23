@@ -317,13 +317,32 @@ def nws_alerts(ctx):
 WEATHER_EVENTS = ("Hurricane Warning", "Tropical Storm Warning", "Tornado Warning", "Blizzard Warning",
                   "Ice Storm Warning", "Winter Storm Warning", "Extreme Wind Warning", "Storm Surge Warning",
                   "Excessive Heat Warning", "Extreme Heat Warning", "High Wind Warning", "Flash Flood Warning",
-                  "Fire Warning", "Evacuation Immediate", "Extreme Cold Warning")
+                  "Fire Warning", "Evacuation Immediate", "Extreme Cold Warning", "Winter Storm Watch")
 HAZARD_SEVERITY = {"Hurricane Warning": 3, "Storm Surge Warning": 3, "Extreme Wind Warning": 2, "Ice Storm Warning": 2,
                    "Blizzard Warning": 2, "Fire Warning": 2, "Evacuation Immediate": 2,
                    "Extreme Cold Warning": 2}  # official warnings people rearrange their next few days around
 # The "emergency" tag inside an ordinary warning: catastrophic damage threat (Tornado Emergency, Flash Flood Emergency)
 EMERGENCY_TAGS = {"Tornado Warning": ("tornadoDamageThreat", "Tornado Emergency"),
                   "Flash Flood Warning": ("flashFloodDamageThreat", "Flash Flood Emergency")}
+
+
+# Proposal 1: a winter storm warning is routine in Minnesota and a city-stopping event in the Deep South. It counts as a major
+# hazard (like an ice storm warning) only for the states where snow and ice are rare; a watch there is a Watch-level heads up.
+SNOW_RARE_STATES = {"AL", "AR", "FL", "GA", "LA", "MS", "SC", "TX", "NC", "TN", "AZ", "NM", "HI", "OK"}
+
+
+def _winter_signals(feats):
+    out = []
+    for ev, sev in (("Winter Storm Warning", 2), ("Winter Storm Watch", 1)):
+        items = [f for f in feats if f.get("properties", {}).get("event") == ev
+                 and _states_of([f]) & SNOW_RARE_STATES]
+        if items:
+            sg = _hazard_signal(ev, sev, items)
+            sg.states = sorted(_states_of(items) & SNOW_RARE_STATES)
+            sg.title = f"{ev}: {len(items)} active in {', '.join(sg.states)} (where snow and ice are rare)"
+            sg.detail = "An official Weather Service " + ("warning" if sev == 2 else "watch") + " for a winter storm in a place that is not built for it."
+            out.append(sg)
+    return out
 
 
 def _states_of(items):
@@ -362,7 +381,10 @@ def nws_weather(ctx):
                    "https://www.weather.gov/", top or "none", key="nws:weather",
                    tags=["weather-major"] if major else [])]
     # Major hazards that change people's plans for days (a hurricane, an ice storm) are real events with a footprint.
+    sigs += _winter_signals(feats)
     for ev, sev in HAZARD_SEVERITY.items():
+        if ev.startswith("Winter Storm"):
+            continue
         items = [f for f in feats if f.get("properties", {}).get("event") == ev]
         if items:
             sigs.append(_hazard_signal(ev, sev, items))

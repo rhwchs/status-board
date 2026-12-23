@@ -53,6 +53,7 @@ def screen(sigs, events, now, log=None):
             out.append(s)
             continue
         links = _link_items(s)
+        n_now = float((s.meta or {}).get("n_eff") or 0)
         n_follow = 0
         for l in links:
             t = l["title"]
@@ -67,7 +68,18 @@ def screen(sigs, events, now, log=None):
             elif STRONG_RX.search(_clean(t)) and not LIVE_RX.search(_clean(t)) and any(
                     len(tk & set(e["tokens"])) >= 2 for e in ev):
                 n_follow += 1
-        screened = n_follow * 2 > len(links) and not any(x.severity >= 2 for x in sigs
+        # A story that is still GROWING is not aftermath: coverage rising to (or past) its earlier peak, or climbing back up
+        # from a lull, means something new happened (a confirmation, a second wave).
+        growing = False
+        for e in ev:
+            if len(set(tokens(" ".join(l["title"] for l in links))) & set(e["tokens"])) >= 2:
+                pk, lo = e.get("peak", 0), e.get("low", 0)
+                if n_now and (n_now >= 0.9 * pk or (n_now >= 4 and lo and n_now >= 1.5 * lo)):
+                    growing = True
+                e["peak"] = max(pk, n_now)
+                e["low"] = min(lo, n_now) if lo and n_now < pk else (n_now if n_now >= pk else lo)
+                break
+        screened = (not growing) and n_follow * 2 > len(links) and not any(x.severity >= 2 for x in sigs
                                                          if x.category == s.category and x.kind in ("gov", "private"))
         if screened:
             if log is not None:
@@ -87,6 +99,6 @@ def screen(sigs, events, now, log=None):
                     e["tokens"] = sorted(set(e["tokens"]) | set(common))
                     break
             else:
-                ev.append({"tokens": common, "first": now, "last": now})
+                ev.append({"tokens": common, "first": now, "last": now, "peak": n_now, "low": 0})
         out.append(s)
     return out

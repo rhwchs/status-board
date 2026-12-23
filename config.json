@@ -397,6 +397,17 @@
       "thresholds": [],
       "max_sev": 0,
       "query": "fake OR hoax OR \"AI-generated\" OR debunked OR misinformation explosion OR attack OR outage OR \"bank run\" OR grounded"
+    },
+    {
+      "name": "State and local government cyberattack",
+      "category": "cyber",
+      "thresholds": [
+        3,
+        6,
+        12
+      ],
+      "max_sev": 1,
+      "query": "(cyberattack OR ransomware OR hackers OR \"cyber attack\") (\"state government\" OR unemployment OR \"state agency\" OR \"health system\" OR hospital OR \"school district\" OR \"county government\" OR \"city government\")"
     }
   ],
   "social_keywords": {
